@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GoRoute — Navigasi Multi Tujuan</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="19" r="3" />
+            <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+            <circle cx="18" cy="5" r="3" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">GoRoute Multi-Stop</div>
+          <div class="brand-sub">Navigasi Kurir &amp; Optimasi Rute</div>
+        </div>
+      </div>
+
+      <nav class="nav-pills" role="tablist">
+        <button class="tab-btn active" data-tab="simulasi">Peta &amp; Rute</button>
+        <button class="tab-btn" data-tab="graph">Struktur Graf</button>
+        <button class="tab-btn" data-tab="tree">Pohon Keputusan</button>
+        <button class="tab-btn" data-tab="dijkstra">Simulasi Dijkstra</button>
+        <button class="tab-btn" data-tab="penjelasan">Arsitektur Kode</button>
+      </nav>
+
+      <span id="loading-indicator" class="loading-pill" style="display:none;">Menghitung rute...</span>
+    </div>
+  </header>
+
+  <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
+
+  <div class="workspace">
+    <!-- TAB 1: PETA & RUTE (Layout Split: Panel Kontrol Kiri, Peta Dominan Kanan) -->
+    <main id="tab-simulasi" class="tab-panel active">
+      <div class="dispatch-layout">
+        <!-- Panel Kiri: Input Multi-Tujuan & Hasil -->
+        <aside class="sidebar-panel">
+          <div class="panel-card">
+            <div class="segmented-control">
+              <button id="mode-graph-btn" class="seg-btn active">Graf Kota (14 Titik)</button>
+              <button id="mode-free-btn" class="seg-btn">Klik Bebas OSM</button>
+            </div>
+
+            <div id="preset-bar" class="preset-row">
+              <select id="preset-select" aria-label="Pilih skenario contoh"></select>
+              <button id="btn-load-preset" class="btn btn-soft btn-sm">Muat</button>
+            </div>
+
+            <div id="free-mode-hint" class="soft-alert" style="display:none;">
+              Klik di mana saja pada peta untuk menaruh <strong>Titik Awal</strong> dan <strong>Titik Tujuan</strong> (rute OSRM / Haversine).
+            </div>
+
+            <div class="pick-tabs">
+              <button id="btn-pick-start" class="pick-btn active">Set Titik Awal</button>
+              <button id="btn-pick-dest" class="pick-btn">+ Tambah Tujuan</button>
+            </div>
+
+            <div class="route-timeline">
+              <div class="timeline-block">
+                <div class="timeline-dot start"></div>
+                <div class="timeline-content">
+                  <div class="field-caption">Titik Jemput / Awal</div>
+                  <div id="selected-start-box"></div>
+                </div>
+              </div>
+              <div class="timeline-block">
+                <div class="timeline-dot dest"></div>
+                <div class="timeline-content">
+                  <div class="field-caption">Daftar Tujuan (&ge; 2 lokasi)</div>
+                  <div id="selected-dest-list" class="dest-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-stack">
+              <div class="action-pair">
+                <button id="btn-run-seq" class="btn btn-secondary action-btn">Sesuai Urutan</button>
+                <button id="btn-run-greedy" class="btn btn-emerald action-btn">Otomatis (Greedy)</button>
+              </div>
+              <div class="action-pair">
+                <button id="btn-run-compare" class="btn btn-outline action-btn">Bandingkan Rute</button>
+                <button id="btn-reset" class="btn btn-ghost-danger action-btn">Reset</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="results-panel"></div>
+        </aside>
+
+        <!-- Panel Kanan: Peta OpenStreetMap 2D -->
+        <section class="map-stage">
+          <div class="map-frame">
+            <div id="map-fallback-notice" class="fallback-notice" style="display:none;"></div>
+            <div id="map-canvas" class="map-canvas"></div>
+
+            <div class="map-footer-bar">
+              <div class="legend-items">
+                <span class="legend-chip"><i class="leg-dot start"></i> Awal (A)</span>
+                <span class="legend-chip"><i class="leg-dot dest"></i> Tujuan (urutan)</span>
+                <span class="legend-chip"><i class="leg-line active"></i> Rute Utama</span>
+                <span class="legend-chip"><i class="leg-line compare"></i> Pembanding</span>
+              </div>
+              <span class="map-attr">Peta: Esri World Street / OpenStreetMap</span>
+            </div>
+          </div>
+
+          <div id="courier-anim-bar" class="anim-bar" style="display:none;">
+            <button id="btn-anim-play" class="btn btn-emerald btn-sm">▶ Jalankan Kurir</button>
+            <div class="anim-progress-wrap">
+              <div class="anim-progress-track">
+                <div id="anim-progress-fill" class="anim-progress-fill"></div>
+              </div>
+              <span id="anim-progress-text" class="anim-progress-text">0.00 km</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 2: GRAPH -->
+    <section id="tab-graph" class="tab-panel"></section>
+
+    <!-- TAB 3: TREE -->
+    <section id="tab-tree" class="tab-panel"></section>
+
+    <!-- TAB 4: DIJKSTRA -->
+    <section id="tab-dijkstra" class="tab-panel"></section>
+
+    <!-- TAB 5: ARSITEKTUR KODE -->
+    <section id="tab-penjelasan" class="tab-panel">
+      <div class="viz-grid">
+        <div class="card doc-card">
+          <h3>Arsitektur Kode &amp; Modul</h3>
+          <p class="muted-small">Dibangun menggunakan HTML5, CSS3, dan Vanilla JavaScript modular tanpa build step sehingga dapat langsung dijalankan di browser.</p>
+          <ul class="doc-list">
+            <li><strong><code>js/data.js</code></strong> — Dataset 14 simpul lokasi di Surabaya Timur (<code>NODES</code>), 20 ruas jalan berbobot km (<code>EDGES</code>), serta 3 skenario uji cepat (<code>PRESETS</code>).</li>
+            <li><strong><code>js/algorithms.js</code></strong> — Struktur data <code>MinHeap</code> (Binary Heap), <code>RoadGraph</code> (Adjacency List), algoritma <code>dijkstra()</code> dengan step trace, <code>solveSequential()</code>, <code>solveGreedy()</code>, dan <code>haversineKm()</code>.</li>
+            <li><strong><code>js/map2d.js</code></strong> — Pengendali peta 2D berbasis <strong>Leaflet.js</strong> &amp; <strong>OpenStreetMap</strong>, garis rute multi-warna per ruas, badge jarak, animasi kurir, dan fallback SVG otomatis saat offline.</li>
+            <li><strong><code>js/visualizers.js</code></strong> — Visualisasi interaktif <strong>Struktur Graf</strong> (Adjacency List), <strong>Pohon Keputusan</strong> (Greedy &amp; Shortest-Path Tree), dan <strong>Simulasi Dijkstra</strong>.</li>
+            <li><strong><code>js/app.js</code></strong> — Pengendali state aplikasi, caching rute OSRM pada Mode Klik Bebas, dan pembandingan hasil kedua metode.</li>
+          </ul>
+        </div>
+
+        <div class="card doc-card">
+          <h3>Algoritma Rute &amp; Kompleksitas</h3>
+          <div class="algo-box">
+            <h4>1. Sesuai Urutan (Sequential)</h4>
+            <p>Mengunjungi titik tujuan <code>[d₁, d₂, ..., dₖ]</code> persis sesuai urutan pilihan pengguna. Setiap ruas dicari jalur terpendeknya dengan Dijkstra.</p>
+            <code>Kompleksitas: O(k · (V + E) log V)</code>
+          </div>
+          <div class="algo-box">
+            <h4>2. Otomatis (Greedy Nearest Neighbor)</h4>
+            <p>Mengabaikan urutan pengguna. Dari posisi saat ini, algoritma selalu memilih titik tujuan yang belum dikunjungi dengan jarak paling dekat lebih dulu hingga semua tujuan selesai.</p>
+            <code>Kompleksitas: O(k² · (V + E) log V)</code>
+          </div>
+          <div class="algo-box">
+            <h4>Sifat Optimasi Lokal</h4>
+            <p>Greedy Nearest Neighbor cepat secara komputasi dan umumnya jauh lebih hemat dibanding rute acak, meski pada kasus tertentu tidak selalu menjamin solusi global optimal TSP.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="js/data.js"></script>
+  <script defer src="js/algorithms.js"></script>
+  <script defer src="js/map2d.js"></script>
+  <script defer src="js/visualizers.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
